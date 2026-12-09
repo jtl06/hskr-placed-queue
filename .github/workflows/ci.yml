@@ -4,8 +4,7 @@ on: [push, pull_request]
 # test: the queue that is not placed, on two unpinned threads, under the sanitizers.
 # placed: the placed queue (calibration, the backlog hint, the demote flags, the measurement picks, the kept
 # page) on CPUs 0 and 1 of the runner, with hugepages it asks the runner for. Correctness only: the timings of a
-# calibration on a shared virtual machine mean nothing. NOT YET RUN ON GITHUB (written before the first push; the
-# same commands pass on a bare-metal Linux machine): if the runner refuses hugepages the job fails and says so.
+# calibration on a shared virtual machine mean nothing. If the runner refuses hugepages the job fails and says so.
 jobs:
   test:
     runs-on: ubuntu-24.04
