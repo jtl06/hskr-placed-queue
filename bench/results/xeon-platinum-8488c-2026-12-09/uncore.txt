@@ -1,0 +1,1 @@
+package_00_die_00: min 2500000 max 2500000 current 2500000

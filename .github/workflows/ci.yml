@@ -1,0 +1,47 @@
+name: ci
+on: [push, pull_request]
+
+# test: the queue that is not placed, on two unpinned threads, under the sanitizers.
+# placed: the placed queue (calibration, the backlog hint, the demote flags, the measurement picks, the kept
+# page) on CPUs 0 and 1 of the runner, with hugepages it asks the runner for. Correctness only: the timings of a
+# calibration on a shared virtual machine mean nothing. NOT YET RUN ON GITHUB (written before the first push; the
+# same commands pass on a bare-metal Linux machine): if the runner refuses hugepages the job fails and says so.
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        cxx: [g++, clang++]
+        flags: ["", "-fsanitize=thread", "-fsanitize=address,undefined -fno-sanitize-recover=all"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: configure
+        run: cmake -S . -B build -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS="${{ matrix.flags }}"
+      - name: build
+        run: cmake --build build -j
+      - name: test
+        run: ctest --test-dir build --output-on-failure
+
+  placed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        flags: ["", "-fsanitize=address,undefined -fno-sanitize-recover=all"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: hugepages
+        run: |
+          sudo sysctl -w vm.nr_hugepages=64
+          grep HugePages_ /proc/meminfo
+          sudo mkdir -p /mnt/huge
+          sudo mount -t hugetlbfs -o pagesize=2M,mode=1777 none /mnt/huge
+      - name: configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS="${{ matrix.flags }}" -DHSKR_PQ_BUILD_BENCH=OFF
+      - name: build
+        run: cmake --build build -j
+      - name: test
+        run: HSKR_PQ_REQUIRE_PLACED=1 HSKR_PQ_CACHE_FILE=/mnt/huge/ci-queue ./build/test_placed_queue 0 1

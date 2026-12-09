@@ -1,0 +1,9 @@
+# uncore frequency: min 2400000 max 2400000 kHz (pinned)
+# 0:4 56 bytes: placed: calibrated, and recorded in the kept page
+# 10:7 56 bytes: placed: calibrated, and recorded in the kept page
+# 14:8 56 bytes: placed: calibrated, and recorded in the kept page
+# 16:19 56 bytes: placed: calibrated, and recorded in the kept page
+# 20:17 56 bytes: placed: calibrated, and recorded in the kept page
+# 24:18 56 bytes: placed: calibrated, and recorded in the kept page
+# 28:18 56 bytes: placed: calibrated, and recorded in the kept page
+# 6:9 56 bytes: placed: calibrated, and recorded in the kept page
