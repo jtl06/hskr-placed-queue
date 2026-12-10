@@ -273,9 +273,6 @@ From a code review of the header (2026-12). Fixed since: an unchecked capacity (
 overrun the heap; it now throws `std::bad_alloc`), and running out of memory inside the constructor (it could
 leak the hugepage or end the process). Still open:
 
-- The CI job for the placed queue (calibration, the backlog hint, `cldemote`, the kept page) was written before
-  the first push and has not run on GitHub yet. Until it has, the placed path is tested by running
-  `HSKR_PQ_REQUIRE_PLACED=1 test_placed_queue A B` on a machine with hugepages.
 - Calibration waits for its partner thread with no timeout. If the consumer's CPU is held by a real-time
   spinning thread, the constructor may never return. Build queues before the threads start.
 - The kept page (`cache_file`) is trusted: a damaged or hostile file can make two slots share a line or point
