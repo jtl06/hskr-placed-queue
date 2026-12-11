@@ -8,7 +8,7 @@ repository is the code and the raw results behind them, so that you can run the 
 
 - **What it shows.** Between two neighboring cores, a request/response round trip is about 20% faster on Ice
   Lake-SP and 31% faster on Sapphire Rapids than the same queue on ordinary heap lines.
-- **Where it does not help.** Cores far apart gain about 4%. Under a backlog the placed queue carries 31 to 55%
+- **Where it does not help.** Cores far apart gain about 4%. In a continuous stream the placed queue carries 31 to 55%
   fewer messages per second, a burst sent one message at a time can arrive later, and p99.9 can be higher. See "Where it costs".
 - **What it needs.** Linux on bare metal, two pinned threads, one free 2 MiB hugepage per queue, and a few seconds
   of calibration per queue at start-up with both CPUs otherwise idle.
@@ -123,12 +123,16 @@ Reading the tables:
 
 - Placement is the difference between the first two columns: the same queue on chosen lines and on ordinary ones.
   One thing besides the lines differs: a placed queue of one-line messages also turns on its backlog hint, which
-  does not move a round trip. The queue can also `cldemote` its slots (`flags`); that is off unless asked for.
+  costs a round trip about 3 ns on Ice Lake (181 against 178 with `--flags none`, the same eight pairs). The queue can also `cldemote` its slots (`flags`); that is off unless asked for.
   The Ice Lake tables were measured with it on, as it was by default until 2026-12. On that chip the instruction
   does nothing, and a recheck on two pairs with it off agrees: the 56-byte rows are within 1 ns, and at 64 bytes
   the round trip is 3 ns slower and the last message of a burst 6 ns earlier.
   Not placed, the queue is level with `SPSCQueueOPT`, which has the same one-line design.
-- The saturated row is a range over five ratios of producer to consumer speed.
+- The saturated row is a range over five ratios of producer to consumer speed, and it is for 256 slots. With 1024
+  or 4096 slots (`--slots`) the ring that is not placed is faster: 5.0 to 5.9 ns per message in the three
+  ratios with the producer at or near full speed, where the placed queue stays at 8.2 to 8.8 (with the producer
+  slowed further the ring varies from run to run, 5.7 to 9.2). See "Where it costs"; rows in
+  `bench/results/xeon-gold-6314u-2026-12-10/`.
 - The two burst rows differ only in the receiver. In the first it reads and uses every message and takes a
   timestamp for the first and the last. In the second it takes a serialized timestamp for every message, so it
   cannot start fetching the next slot before it has finished with the current one. Scattered slots lose the most
@@ -172,7 +176,8 @@ Round trip by message size:
   queue that is not placed and `SPSCQueueOPT` then take 71 to 76 ns per message here, against 15 to 16 placed;
   only with a slowed producer are they faster (14.5 and 49.0). All three rounds agree. Why a full ring costs this
   much on this chip has not been isolated, and it points the other way from the ZeroMQ result under "Where it
-  costs", which uses larger slots and 4096 of them.
+  costs", which uses larger slots and 4096 of them. On Ice Lake the slot count is what differs (the note under
+  that table); other slot counts have not been run on this chip.
 - A burst sent one message at a time: the last message arrives 8 to 18% earlier placed on the six near pairs and
   16% and 27% later on the two far ones (465 against 366 on the worst). With a receiver that stamps every message
   the placed queue is far behind (1095 against 615); `push_batch` gets that back (468).
@@ -236,12 +241,17 @@ on Sapphire Rapids.
 Placement is for a queue that is nearly empty: a request and its reply, or messages a few hundred nanoseconds
 apart. Measured against the same queue not placed:
 
-- **A backlog.** The fastest blocks are scattered over the page, and the hardware prefetchers do not follow them
-  the way they follow a ring of consecutive lines. With this queue in place of ZeroMQ's pipe, `inproc_thr` with
+- **A continuous stream.** The fastest blocks are scattered over the page, and the hardware prefetchers do not
+  follow them the way they follow a ring of consecutive lines: neither the consumer's next message nor ownership
+  of the line the producer writes next. On Ice Lake, with one-line messages and 4096 slots, a saturated stream
+  costs 8.3 to 8.8 ns per message placed against 5.0 to 6.7 not placed in four of five ratios of producer to
+  consumer speed (the saturated row above is 256 slots, where the ring that is not placed is slower). The
+  exception is a queue that stays full because the consumer is much the slower side: there the placed queue is
+  ahead (9.1 against 13.2). With this queue in place of ZeroMQ's pipe, `inproc_thr` with
   32-byte messages carries 31% fewer messages per second on Ice Lake (11.0 against 16.1 million). On Sapphire
   Rapids it is 39% fewer on a near pair (9.7 against 15.8 million) and 55% fewer on a far pair. With the
-  `cldemote` flags on it is 70% and 78% fewer, which is one reason they are off by default. For a stream that
-  stays backed up, set `placed_queue_options::place = false`.
+  `cldemote` flags on it is 70% and 78% fewer, which is one reason they are off by default. For a continuous
+  stream through 1024 slots or more, or of messages over one line, set `placed_queue_options::place = false`.
 - **A burst sent one message at a time.** See the burst rows above. On Sapphire Rapids the last of 16 messages
   arrives 8 to 18% earlier on the six near pairs and 16% and 27% later on the two far ones. On Ice Lake it arrives up to 10% earlier, except with a receiver that stamps every message, where
   it is 49% later (981 against 660), and 78% later on Sapphire Rapids (1095 against 615). `push_batch` is ahead
