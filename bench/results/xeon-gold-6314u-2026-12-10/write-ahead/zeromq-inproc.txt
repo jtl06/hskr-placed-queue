@@ -1,0 +1,25 @@
+orig rep1 | thr 6022583 [msg/s] | lat 4.972 [us] | 
+np0 rep1 | thr 15687775 [msg/s] | lat 4.993 [us]
+pl0 rep1 | thr 11187234 [msg/s] | lat 4.991 [us]
+pl8 rep1 | thr 10788708 [msg/s] | lat 5.045 [us]
+pl8a rep1 | thr 13203742 [msg/s] | lat 5.083 [us]
+orig rep2 | thr 6284667 [msg/s] | lat 4.962 [us] | 
+np0 rep2 | thr 15594323 [msg/s] | lat 4.923 [us]
+pl0 rep2 | thr 10949820 [msg/s] | lat 4.998 [us]
+pl8 rep2 | thr 11162707 [msg/s] | lat 4.977 [us]
+pl8a rep2 | thr 13242051 [msg/s] | lat 5.069 [us]
+orig rep3 | thr 6174810 [msg/s] | lat 5.062 [us] | 
+np0 rep3 | thr 15580910 [msg/s] | lat 4.940 [us]
+pl0 rep3 | thr 10961727 [msg/s] | lat 4.952 [us]
+pl8 rep3 | thr 10799905 [msg/s] | lat 4.989 [us]
+pl8a rep3 | thr 13217739 [msg/s] | lat 4.959 [us]
+orig rep4 | thr 6015891 [msg/s] | lat 4.997 [us] | 
+np0 rep4 | thr 15800633 [msg/s] | lat 5.009 [us]
+pl0 rep4 | thr 10863342 [msg/s] | lat 4.994 [us]
+pl8 rep4 | thr 10656277 [msg/s] | lat 5.006 [us]
+pl8a rep4 | thr 13103240 [msg/s] | lat 4.994 [us]
+orig rep5 | thr 6029708 [msg/s] | lat 5.059 [us] | 
+np0 rep5 | thr 15927371 [msg/s] | lat 5.022 [us]
+pl0 rep5 | thr 10921298 [msg/s] | lat 4.994 [us]
+pl8 rep5 | thr 10664221 [msg/s] | lat 5.058 [us]
+pl8a rep5 | thr 13228528 [msg/s] | lat 4.970 [us]

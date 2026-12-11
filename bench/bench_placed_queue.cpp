@@ -24,7 +24,8 @@
 //   burstcurve_K   (only when asked for) a burst of 16 with one timestamp, on message K: its latency (v1) and when
 //                  the sender had handed over the whole burst (v2). --pair-slots: see placed_queue_options.
 // --burst-size B (default 16) and --burst-work N (nops the receiver runs after each message) vary the burst rows.
-// --flags sets the placed queue's options (default: the library's), --driver producer lets the producer's CPU
+// --flags sets the placed queue's options (default: the library's; in a build with
+// -DHSKR_PLACED_QUEUE_WRITE_AHEAD=8 also `ahead`), --driver producer lets the producer's CPU
 // drive its calibration, and --placed-name labels its rows, to compare such variants.
 //
 // How it measures, and why:
@@ -565,6 +566,9 @@ int main(int argc, char **argv) {
             using O = hskr::placed_queue_options;
             e.flags = (f.find(",hint,") != std::string::npos ? unsigned(O::hint) : 0u) | (f.find(",read,") != std::string::npos ? unsigned(O::demote_read) : 0u) |
                       (f.find(",write,") != std::string::npos ? unsigned(O::demote_write) : 0u) | (f.find(",adaptive,") != std::string::npos ? unsigned(O::demote_adaptive) : 0u);
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+            if (f.find(",ahead,") != std::string::npos) e.flags |= unsigned(O::write_ahead); // only in a build with the option
+#endif
         }
         else if (k == "--quick") e.scale = 10;
         else usage();

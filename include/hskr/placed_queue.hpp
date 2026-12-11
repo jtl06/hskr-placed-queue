@@ -115,6 +115,12 @@
 #ifndef HSKR_PLACED_QUEUE_PFW
 #define HSKR_PLACED_QUEUE_PFW 0
 #endif
+// placed_queue_options::write_ahead exists only when this is not 0: how many positions ahead it asks for ownership
+// (measured with 8). 0, the default, compiles it out: after preprocessing, the header is then token for token what
+// it was before the option existed. Every translation unit of a program has to use the same value.
+#ifndef HSKR_PLACED_QUEUE_WRITE_AHEAD
+#define HSKR_PLACED_QUEUE_WRITE_AHEAD 0
+#endif
 
 namespace hskr {
 
@@ -131,9 +137,23 @@ struct placed_queue_options {
         // With either demote: the consumer only for a message it had to wait for, the producer not while it is
         // pushing in a continuous stream (it looks at the time-stamp counter once per 16 pushes).
         demote_adaptive = 8,
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+        // Only in a build with -DHSKR_PLACED_QUEUE_WRITE_AHEAD=8 (the distance), and off unless asked for. While
+        // the producer is pushing in a continuous stream (the same test as demote_adaptive: under 240 counter
+        // ticks per push over 8 windows of 16 pushes, with one look at the counter per window), it asks after
+        // each push for ownership of the slot that many positions ahead, if the consumer is known to be done with
+        // it. Scattered slots get no help from the hardware prefetchers on the producer's side. Measured on
+        // placed queues on Ice Lake only. The test assumes a counter near 2.4 GHz; where the counter is much
+        // slower (Apple's arm64: 24 MHz) every push counts as part of a stream. The test is made once per 16
+        // pushes, so after a stream stops, up to 16 pushes of whatever follows still write ahead. Setting
+        // `flags` replaces the defaults: a placed queue of one-line messages that should keep its hint gets
+        // `hint | write_ahead`.
+        write_ahead = 16,
+#endif
         // Placed, one line per message: hint. Placed, larger messages: none. Not placed: none. The demote flags
         // are off unless asked for: on Sapphire Rapids they were a trade, not a gain (round trip 3 to 4% faster,
-        // a stream through ZeroMQ halved), and a queue with them is not the same code as one without.
+        // a stream through ZeroMQ halved), and a queue with them is not the same code as one without. write_ahead
+        // is not among the defaults either.
         defaults = ~0u,
     };
     unsigned flags = defaults;
@@ -206,9 +226,16 @@ inline void demote_line(void *p) noexcept {
 #endif
 }
 
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+enum : unsigned { kHint = 1, kDemoteRead = 2, kDemoteWrite = 4, kDemoteAdaptive = 8, kWriteAhead = 16 };
+#else
 enum : unsigned { kHint = 1, kDemoteRead = 2, kDemoteWrite = 4, kDemoteAdaptive = 8 };
+#endif
 constexpr uint64_t kWindow = HSKR_PLACED_QUEUE_WINDOW, kFastTicksPerPush = HSKR_PLACED_QUEUE_FAST_TICKS;
 constexpr uint32_t kFastWindows = HSKR_PLACED_QUEUE_FAST_WINDOWS;
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+constexpr uint64_t kWriteAheadBy = HSKR_PLACED_QUEUE_WRITE_AHEAD;
+#endif
 
 // ---- One line per message: trivially copyable T of at most 56 bytes ----
 template <class T> class line_core {
@@ -234,7 +261,12 @@ template <class T> class line_core {
     // queue keeps reading `table` (never writes it after construction).
     line_core(void **table, size_t n, unsigned opts) noexcept
         : line_(reinterpret_cast<Slot **>(table)), mask_(n - 1), hint_(opts & kHint), demote_r_(opts & kDemoteRead), demote_w_(opts & kDemoteWrite),
-          adaptive_(opts & kDemoteAdaptive), track_((opts & kHint) || ((opts & kDemoteAdaptive) && (opts & kDemoteRead))) {
+          adaptive_(opts & kDemoteAdaptive), track_((opts & kHint) || ((opts & kDemoteAdaptive) && (opts & kDemoteRead)))
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+          ,
+          ahead_(opts & kWriteAhead)
+#endif
+    {
         for (size_t i = 0; i < n; ++i) (new (table[i]) Slot)->word.store(0, std::memory_order_relaxed);
     }
     line_core(const line_core &) = delete;
@@ -403,11 +435,20 @@ template <class T> class line_core {
     }
     void after_push() noexcept {
         if (HSKR_PLACED_QUEUE_PFW && wpos_ + HSKR_PLACED_QUEUE_PFW - rcache_ <= mask_) prefetch_own(line_[(wpos_ + HSKR_PLACED_QUEUE_PFW - 1) & mask_]);
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+        // write_ahead: in a continuous stream, ownership of a slot ahead that the consumer is known to be done with.
+        if (ahead_ && stream_ && wpos_ + kWriteAheadBy - rcache_ <= mask_) prefetch_own(line_[(wpos_ + kWriteAheadBy - 1) & mask_]);
+#endif
         // The hint: how many messages are published. Never used to read a slot, only to decide what to prefetch.
         // The line stays the producer's own until the consumer looks.
         if (hint_ && wpos_ - wpubbed_ >= kPublishEvery) wpub_.store(wpubbed_ = wpos_, std::memory_order_relaxed);
-        // Adaptive demote: is this a continuous stream? One look at the clock per window of 16 or more pushes.
+        // Adaptive demote and write_ahead: is this a continuous stream? One look at the clock per window of 16 or
+        // more pushes.
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+        if (((adaptive_ && demote_w_) || ahead_) && wpos_ - win_pos_ >= kWindow) {
+#else
         if (adaptive_ && demote_w_ && wpos_ - win_pos_ >= kWindow) {
+#endif
             const uint64_t now = ticks_now(), pushes = wpos_ - win_pos_;
             fast_ = now - win_tsc_ < pushes * kFastTicksPerPush ? (fast_ < kFastWindows ? fast_ + 1 : fast_) : 0;
             stream_ = fast_ >= kFastWindows;
@@ -421,12 +462,15 @@ template <class T> class line_core {
     Slot **const line_; // read-only after construction
     const uint64_t mask_;
     const bool hint_, demote_r_, demote_w_, adaptive_, track_;
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+    const bool ahead_; // write_ahead
+#endif
     alignas(128) uint64_t wpos_ = 0; // producer only
     uint64_t rcache_ = 0;
     uint64_t wpubbed_ = 0;               // the position last published for the hint
-    uint64_t win_pos_ = 0, win_tsc_ = 0; // adaptive demote: where and when the current window of pushes began
+    uint64_t win_pos_ = 0, win_tsc_ = 0; // adaptive demote, write_ahead: where and when the current window of pushes began
     uint32_t fast_ = 0;                  // fast windows in a row
-    bool stream_ = false;                // pushing continuously: do not demote
+    bool stream_ = false;                // pushing continuously: do not demote; write ahead
     alignas(128) uint64_t rpos_ = 0;     // consumer only
     uint64_t wcache_ = 0, wlook_ = 0;    // the producer's position as last read, and when to read it next
     uint64_t pf_ = 0;                    // positions below this have been prefetched (wave)
@@ -453,7 +497,12 @@ template <class T> class any_core {
     // table[i] is the address of slot i: 64-byte aligned, slot_bytes long, used by nothing else. n is a power of two.
     any_core(void **table, size_t n, unsigned opts) noexcept
         : slot_(reinterpret_cast<uint8_t **>(table)), mask_(n - 1), demote_r_(opts & kDemoteRead), demote_w_(opts & kDemoteWrite),
-          adaptive_(opts & kDemoteAdaptive) {
+          adaptive_(opts & kDemoteAdaptive)
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+          ,
+          ahead_(opts & kWriteAhead)
+#endif
+    {
         for (size_t i = 0; i < n; ++i) (new (static_cast<uint8_t *>(table[i]) + seq_offset) std::atomic<uint64_t>)->store(0, std::memory_order_relaxed);
     }
     ~any_core() {
@@ -479,7 +528,15 @@ template <class T> class any_core {
             uint8_t *const ahead = slot_[(wpos_ + HSKR_PLACED_QUEUE_PFW - 1) & mask_];
             for (size_t off = 0; off < slot_bytes; off += 64) prefetch_own(ahead + off);
         }
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+        if (ahead_ && stream_ && wpos_ + kWriteAheadBy - rcache_ <= mask_) { // write_ahead (as line_core): every line of the slot
+            uint8_t *const ahead = slot_[(wpos_ + kWriteAheadBy - 1) & mask_];
+            for (size_t off = 0; off < slot_bytes; off += 64) prefetch_own(ahead + off);
+        }
+        if (((adaptive_ && demote_w_) || ahead_) && wpos_ - win_pos_ >= kWindow) { // a continuous stream? (as line_core)
+#else
         if (adaptive_ && demote_w_ && wpos_ - win_pos_ >= kWindow) { // a continuous stream? (as line_core)
+#endif
             const uint64_t now = ticks_now(), pushes = wpos_ - win_pos_;
             fast_ = now - win_tsc_ < pushes * kFastTicksPerPush ? (fast_ < kFastWindows ? fast_ + 1 : fast_) : 0;
             stream_ = fast_ >= kFastWindows;
@@ -537,11 +594,14 @@ template <class T> class any_core {
     uint8_t **const slot_; // read-only after construction
     const uint64_t mask_;
     const bool demote_r_, demote_w_, adaptive_;
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+    const bool ahead_; // write_ahead
+#endif
     alignas(128) uint64_t wpos_ = 0; // producer only
     uint64_t rcache_ = 0;
-    uint64_t win_pos_ = 0, win_tsc_ = 0; // adaptive demote: where and when the current window of pushes began
+    uint64_t win_pos_ = 0, win_tsc_ = 0; // adaptive demote, write_ahead: where and when the current window of pushes began
     uint32_t fast_ = 0;                  // fast windows in a row
-    bool stream_ = false;                // pushing continuously: do not demote
+    bool stream_ = false;                // pushing continuously: do not demote; write ahead
     alignas(128) uint64_t rpos_ = 0;             // consumer only
     bool waited_ = false;                        // front() found nothing since the last pop
     alignas(128) std::atomic<uint64_t> rpub_{0}; // written by the consumer on every pop, read by the producer once per lap

@@ -252,6 +252,19 @@ apart. Measured against the same queue not placed:
   Rapids it is 39% fewer on a near pair (9.7 against 15.8 million) and 55% fewer on a far pair. With the
   `cldemote` flags on it is 70% and 78% fewer, which is one reason they are off by default. For a continuous
   stream through 1024 slots or more, or of messages over one line, set `placed_queue_options::place = false`.
+  The header has an option for this case that is compiled out by default. Built with
+  `-DHSKR_PLACED_QUEUE_WRITE_AHEAD=8`, the flag `placed_queue_options::write_ahead` has the producer, while it is
+  pushing continuously, ask for ownership of the slot 8 positions ahead. On Ice Lake with the flag on, a saturated
+  stream of one-line messages costs 6.6 ns per message at 4096 slots (8.8 without it, 5.0 not placed) and 7.4 at
+  256 (8.2 without); ZeroMQ's `inproc_thr` carries 13.2 million messages per second (11.0 without, 15.7 not
+  placed); round trips are within 1 ns. With the consumer much the slower side it costs (10.4 against 9.1), and
+  it does nothing for the benchmark's saturated stream of 64-byte messages (15.0 either way). It is compiled out
+  because compiling it in costs every queue of the program even with the flag off: the queue that is not placed
+  is 0.5 ns per message slower in a saturated stream at 4096 slots and 0.8 to 1.6 at 256. With the macro unset,
+  the header preprocesses to the same tokens as before the option existed. After a stream stops, up to 16 pushes
+  still write ahead. Not measured: any machine but Ice Lake, a stream with busy neighbours, the flag together
+  with the `cldemote` flags, the flag on a queue that is not placed. Rows in
+  `bench/results/xeon-gold-6314u-2026-12-10/write-ahead/`.
 - **A burst sent one message at a time.** See the burst rows above. On Sapphire Rapids the last of 16 messages
   arrives 8 to 18% earlier on the six near pairs and 16% and 27% later on the two far ones. On Ice Lake it arrives up to 10% earlier, except with a receiver that stamps every message, where
   it is 49% later (981 against 660), and 78% later on Sapphire Rapids (1095 against 615). `push_batch` is ahead

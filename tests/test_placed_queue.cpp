@@ -11,7 +11,9 @@
 // 2. Two threads with random stalls on both sides (so the queue is often full and often empty), every message
 //    once, in order, intact: a 56-byte struct (one line per slot), a type without a default constructor,
 //    std::unique_ptr (move-only), std::string (longer than its inline buffer) and a 248-byte struct (four lines per
-//    slot); push, emplace and push_batch.
+//    slot); push, emplace and push_batch. Again with the flags a queue only gets when asked; in a build with
+//    HSKR_PLACED_QUEUE_WRITE_AHEAD (CMake builds that as test_placed_queue_write_ahead), also write_ahead, and
+//    through 256 slots (it reaches 8 slots ahead).
 // 3. The calls a framework's queue adapter needs: try_push_batch (a range push that may be partial), pop_batch,
 //    consume, and drain from a thread that is neither the producer nor the consumer. With placed queues: three
 //    queues built at the same time with no lock of the caller's calibrate one after the other.
@@ -334,6 +336,28 @@ template <class Factory> void streams(const char *name, int a, int b, uint64_t n
     std::printf("%s, streams: %s\n", name, verdict(f0));
 }
 
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+// write_ahead prefetches a slot 8 positions ahead, so the 8-slot queues above never reach it: the same streams
+// through 256 slots, where it does (one-line and several-line slots, trivial and non-trivial types).
+template <class Factory> void streams_256(const char *name, int a, int b, uint64_t n, Factory make_queue) {
+    const int f0 = g_fail;
+    {
+        auto q = make_queue(static_cast<Msg56 *>(nullptr), 256);
+        check(stream(q, a, b, n, words_of<Msg56>, words_ok<Msg56>), "56-byte messages, 256 slots");
+        check(stream_batch(q, a, b, n), "56-byte messages in batches, 256 slots");
+    }
+    {
+        auto q = make_queue(static_cast<Big *>(nullptr), 256);
+        check(stream(q, a, b, n, words_of<Big>, words_ok<Big>), "248-byte messages, 256 slots");
+    }
+    {
+        auto q = make_queue(static_cast<std::string *>(nullptr), 256);
+        check(stream(q, a, b, n / 4, text_of, [](const std::string &s, uint64_t i) { return s == text_of(i); }), "string messages, 256 slots");
+    }
+    std::printf("%s, 256 slots: %s\n", name, verdict(f0));
+}
+#endif
+
 struct Unplaced {
     template <class T> hskr::placed_queue<T> operator()(T *, size_t n) const { return hskr::placed_queue<T>(n); }
 };
@@ -475,6 +499,11 @@ int main(int argc, char **argv) {
     using O = hskr::placed_queue_options;
     streams("not placed, hint and adaptive demotes", a, b, n / 2, UnplacedFlags{O::hint | O::demote_read | O::demote_write | O::demote_adaptive});
     streams("not placed, demotes on every message", a, b, n / 2, UnplacedFlags{O::hint | O::demote_read | O::demote_write});
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+    streams("not placed, write ahead", a, b, n / 2, UnplacedFlags{O::hint | O::write_ahead});
+    streams_256("not placed, write ahead", a, b, n / 2, UnplacedFlags{O::hint | O::write_ahead});
+    streams_256("not placed, write ahead and adaptive demotes", a, b, n / 2, UnplacedFlags{O::write_ahead | O::demote_read | O::demote_write | O::demote_adaptive});
+#endif
     if (pinned) {
         hskr::placed_queue<Msg56> probe(a, b, 8);
         if (!probe.placed()) {
@@ -485,6 +514,10 @@ int main(int argc, char **argv) {
             streams("placed", a, b, n, Placed{a, b, nullptr});
             streams("placed, hint and adaptive demotes", a, b, n / 2, Placed{a, b, nullptr, O::hint | O::demote_read | O::demote_write | O::demote_adaptive});
             streams("placed, demotes on every message", a, b, n / 2, Placed{a, b, nullptr, O::hint | O::demote_read | O::demote_write});
+#if HSKR_PLACED_QUEUE_WRITE_AHEAD
+            streams("placed, write ahead", a, b, n / 2, Placed{a, b, nullptr, O::hint | O::write_ahead});
+            streams_256("placed, write ahead", a, b, n / 2, Placed{a, b, nullptr, O::hint | O::write_ahead});
+#endif
             placed_extras(a, b);
             if (const char *file = std::getenv("HSKR_PQ_CACHE_FILE")) kept_page(a, b, file);
         }
