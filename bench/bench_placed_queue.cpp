@@ -5,7 +5,7 @@
 //   bench_placed_queue --pairs A:B[,C:D...] [--bytes 56] [--rounds 3] [--measures rt,ow,idle,sat,burst]
 //                      [--queues placed,not-placed,spscqueueopt,rigtorp] [--cache-dir DIR] [--stamp-all] [--quick]
 //                      [--flags hint,read,write,adaptive|none] [--driver producer] [--placed-name NAME]
-//                      [--slots N]
+//                      [--slots N] [--idle-gap NS]
 //
 // A:B = the CPU of the sender (client) and of the receiver (server). Message sizes: 32, 56, 64, 120, 128, 248.
 // Queues have 256 slots (rigtorp 255); --slots N gives the placed and the not-placed queue N instead (a power of
@@ -15,6 +15,9 @@
 //   rt             round trip: request and response back to back through two queues; wall time per trip
 //   ow             one way, a message every microsecond: p50, p99, p99.9 from send to receive
 //   idle           round trip with the client idle 2 us between requests: p50, p99 per trip
+//   idle_warm      (only when asked for) the same with the replying side keeping its reply slot warm: while it
+//                  polls for a request it calls prepare_push() on the queue it will answer on (placed_queue only,
+//                  placed and not placed). For a client that does not poll for the reply until it has sent.
 //   sat_pP_cC      saturated one way, P nops after each send and C after each receive; wall time per message
 //   burst          16 messages back to back every 20 us: first (median), last (median), last (p99), from the
 //                  start of the burst
@@ -23,6 +26,8 @@
 //   owseq_K        (only when asked for) `ow` six times in a row on one queue, K = 0..5: does its level change?
 //   burstcurve_K   (only when asked for) a burst of 16 with one timestamp, on message K: its latency (v1) and when
 //                  the sender had handed over the whole burst (v2). --pair-slots: see placed_queue_options.
+// --idle-gap NS (default 2000) sets how long the client of `idle` and `idle_warm` is idle between requests; the
+// number of requests is then what fits in about three seconds (at least 2,500, at most 200,000).
 // --burst-size B (default 16) and --burst-work N (nops the receiver runs after each message) vary the burst rows.
 // --flags sets the placed queue's options (default: the library's; in a build with
 // -DHSKR_PLACED_QUEUE_WRITE_AHEAD=8 also `ahead`), --driver producer lets the producer's CPU
@@ -103,6 +108,8 @@ template <class M> inline uint64_t unpack(const M &m) noexcept { // reads every 
 }
 
 // A queue as the loops use it: send a value, wait for one. Copied into each thread.
+template <class Qx> auto warm_slot(Qx *q, int) -> decltype(q->prepare_push(), void()) { q->prepare_push(); }
+template <class Qx> void warm_slot(Qx *, long) {} // a queue without the call
 template <class Q, class M> struct Chan { // push / front / pop: placed_queue, rigtorp::SPSCQueue
     Q *q;
     void send(uint64_t v) {
@@ -117,6 +124,15 @@ template <class Q, class M> struct Chan { // push / front / pop: placed_queue, r
         M *p;
         while (!(p = q->front())) {
         }
+        const uint64_t v = unpack(*p);
+        q->pop();
+        return v;
+    }
+    // Wait for a message; while there is none, keep asking for ownership of the slot the answer will be written
+    // to (the next write slot of `reply`'s queue).
+    template <class O> uint64_t wait_warming(O &reply) {
+        M *p;
+        while (!(p = q->front())) warm_slot(reply.q, 0);
         const uint64_t v = unpack(*p);
         q->pop();
         return v;
@@ -147,6 +163,7 @@ template <class Q, class M> struct OptChan { // tryPush(writer) / front / pop: S
         q->pop();
         return v;
     }
+    template <class O> uint64_t wait_warming(O &) { return wait(); } // no such call
 };
 #endif
 
@@ -185,13 +202,17 @@ template <class C> double round_trip_ns(C there, C back, int a, int b, uint64_t 
     return double(t1 - t0) / tpn / double(n);
 }
 
-// A request every gap_ns; each trip timed by the client. p50, p99.
-template <class C> void idle_client_ns(C there, C back, int a, int b, uint64_t n, double gap_ns, double tpn, double out[2]) {
-    std::thread echo([there, back, n, b] {
+// A request every gap_ns; each trip timed by the client. p50, p99. warm: the replying side keeps its reply slot
+// warm while it waits for a request.
+template <class C> void idle_client_ns(C there, C back, int a, int b, uint64_t n, double gap_ns, double tpn, double out[2], bool warm = false) {
+    std::thread echo([there, back, n, b, warm] {
         pin(b);
         C rx = there, tx = back;
         const uint64_t nn = n + kWarm;
-        for (uint64_t i = 0; i < nn; ++i) tx.send(rx.wait());
+        if (warm)
+            for (uint64_t i = 0; i < nn; ++i) tx.send(rx.wait_warming(tx));
+        else
+            for (uint64_t i = 0; i < nn; ++i) tx.send(rx.wait());
     });
     pin(a);
     std::vector<double> d(n);
@@ -378,6 +399,7 @@ struct Env {
     size_t slots = 256;           // --slots: capacity of the placed and the not-placed queue
     size_t burst = 16;            // --burst-size
     unsigned burst_work = 0;      // --burst-work: nops the receiver runs after each message of a burst
+    double idle_gap = 2000;       // --idle-gap: ns the client of `idle` / `idle_warm` is idle between requests
     bool stamp_all = false, calibrated[2] = {false, false};
     uint64_t scale = 1; // --quick: 10
     double tpn = 1;
@@ -387,6 +409,7 @@ struct Env {
 // The queue kinds: make(e, which) builds a queue (which: 0 = a to b, 1 = b to a).
 template <class M> struct Placed {
     static constexpr const char *name = "placed";
+    static constexpr bool can_warm = true; // has prepare_push(): the idle_warm row
     using Q = hskr::placed_queue<M>;
     using C = Chan<Q, M>;
     using B = BatchChan<Q, M>;
@@ -411,6 +434,7 @@ template <class M> struct Placed {
 };
 template <class M> struct NotPlaced {
     static constexpr const char *name = "not-placed";
+    static constexpr bool can_warm = true; // has prepare_push(): the idle_warm row
     using Q = hskr::placed_queue<M>;
     using C = Chan<Q, M>;
     using B = BatchChan<Q, M>;
@@ -420,6 +444,7 @@ template <class M> struct NotPlaced {
 #ifdef HSKR_BENCH_RIGTORP
 template <class M> struct Rigtorp {
     static constexpr const char *name = "rigtorp";
+    static constexpr bool can_warm = false; // has prepare_push(): the idle_warm row
     using Q = rigtorp::SPSCQueue<M>;
     using C = Chan<Q, M>;
     using B = C;
@@ -430,6 +455,7 @@ template <class M> struct Rigtorp {
 #ifdef HSKR_BENCH_MENGRAO
 template <class M> struct SpscOpt {
     static constexpr const char *name = "spscqueueopt";
+    static constexpr bool can_warm = false; // has prepare_push(): the idle_warm row
     using Q = SPSCQueueOPT<M, 256>;
     using C = OptChan<Q, M>;
     using B = C;
@@ -448,6 +474,8 @@ void row(const Env &e, const char *queue, const std::string &measure, double v1,
     std::fflush(stdout);
 }
 
+// Requests of the idle-client rows: 200,000 at the default gap of 2 us; for a longer gap, about three seconds' worth.
+inline uint64_t idle_n(const Env &e) { return uint64_t(std::min(200000.0, std::max(2500.0, 3e9 / e.idle_gap))); }
 template <class K> void run_kind(Env &e) {
     if (!e.wants(e.queues, K::name)) return;
     using C = typename K::C;
@@ -475,8 +503,14 @@ template <class K> void run_kind(Env &e) {
     if (e.wants(e.measures, "idle")) {
         auto t = K::make(e, 0), k = K::make(e, 1);
         double o[2];
-        idle_client_ns(C{t.get()}, C{k.get()}, e.a, e.b, 200000 / s, 2000, e.tpn, o);
+        idle_client_ns(C{t.get()}, C{k.get()}, e.a, e.b, idle_n(e) / s, e.idle_gap, e.tpn, o);
         row(e, name, "idle", o[0], o[1]);
+    }
+    if (e.wants(e.measures, "idle_warm") && K::can_warm) {
+        auto t = K::make(e, 0), k = K::make(e, 1);
+        double o[2];
+        idle_client_ns(C{t.get()}, C{k.get()}, e.a, e.b, idle_n(e) / s, e.idle_gap, e.tpn, o, true);
+        row(e, name, "idle_warm", o[0], o[1]);
     }
     if (e.wants(e.measures, "sat")) {
         static const unsigned states[5][2] = {{0, 32}, {0, 8}, {0, 0}, {4, 0}, {16, 0}};
@@ -532,7 +566,7 @@ template <size_t W> void run_size(Env &e) {
     std::fprintf(stderr, "usage: bench_placed_queue --pairs A:B[,C:D...] [--bytes 32|56|64|120|128|248] [--rounds N] [--measures rt,ow,idle,sat,burst]\n"
                          "                          [--queues placed,not-placed,spscqueueopt,rigtorp] [--cache-dir DIR] [--stamp-all] [--quick]\n"
                          "                          [--flags hint,read,write,adaptive|none] [--driver producer] [--placed-name NAME]\n"
-                         "                          [--slots N]\n");
+                         "                          [--slots N] [--idle-gap NS]\n");
     std::exit(2);
 }
 
@@ -561,6 +595,7 @@ int main(int argc, char **argv) {
         else if (k == "--slots") e.slots = size_t(std::stoul(val()));
         else if (k == "--burst-size") e.burst = std::min<size_t>(64, std::max<size_t>(1, std::stoul(val())));
         else if (k == "--burst-work") e.burst_work = unsigned(std::stoul(val()));
+        else if (k == "--idle-gap") e.idle_gap = std::max(100.0, std::stod(val()));
         else if (k == "--flags") {
             const std::string f = "," + val() + ",";
             using O = hskr::placed_queue_options;
