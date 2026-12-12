@@ -39,6 +39,11 @@ if(HSKR_PQ_BUILD_TESTS)
   target_compile_definitions(test_placed_queue_write_ahead PRIVATE HSKR_PLACED_QUEUE_WRITE_AHEAD=8)
   add_test(NAME test_placed_queue_write_ahead COMMAND test_placed_queue_write_ahead)
   set_tests_properties(test_placed_queue_write_ahead PROPERTIES TIMEOUT 300)
+  # The same test with the consumer's fetch of the slot after the next one compiled out (it is in by default).
+  hskr_pq_program(test_placed_queue_no_fetch_behind tests/test_placed_queue.cpp)
+  target_compile_definitions(test_placed_queue_no_fetch_behind PRIVATE HSKR_PLACED_QUEUE_FETCH_BEHIND=0)
+  add_test(NAME test_placed_queue_no_fetch_behind COMMAND test_placed_queue_no_fetch_behind)
+  set_tests_properties(test_placed_queue_no_fetch_behind PROPERTIES TIMEOUT 300)
 endif()
 
 if(HSKR_PQ_BUILD_BENCH)

@@ -79,6 +79,11 @@
 #ifndef HSKR_PLACED_QUEUE_LOOK_GAP
 #define HSKR_PLACED_QUEUE_LOOK_GAP 128
 #endif
+// For measurement: 0 compiles out the fetch of the slot after the next one by a consumer that is behind (a part of
+// the hint, see line_core::pop); the header is then token for token what it was before that fetch existed.
+#ifndef HSKR_PLACED_QUEUE_FETCH_BEHIND
+#define HSKR_PLACED_QUEUE_FETCH_BEHIND 1
+#endif
 #ifndef HSKR_PLACED_QUEUE_PUBLISH_EVERY
 #define HSKR_PLACED_QUEUE_PUBLISH_EVERY 8
 #endif
@@ -128,7 +133,9 @@ struct placed_queue_options {
     enum : unsigned {
         // One-line messages on placed slots: the producer publishes its position on a line of its own, and a
         // consumer that has not had to wait for a while reads it (rarely) and prefetches slots that are already
-        // published. Scattered lines defeat the hardware prefetchers under a backlog; this replaces them.
+        // published. Scattered lines defeat the hardware prefetchers under a backlog; this replaces them. A
+        // consumer that is behind also fetches the slot after the next one at each pop, without that look, which
+        // is what covers a short burst.
         hint = 1,
         // cldemote the slot toward the shared cache: by the consumer after reading it, by the producer after
         // publishing it. A no-op on CPUs without the instruction (before Sapphire Rapids).
@@ -386,6 +393,13 @@ template <class T> class line_core {
         if (demote_r_ && (!adaptive_ || streak_ == 0)) demote_line(line_[rpos_ & mask_]); // adaptive: only a message it waited for
         ++rpos_;
         if (track_ && !hint_ && streak_ < kStreak) ++streak_;
+#if HSKR_PLACED_QUEUE_FETCH_BEHIND
+        // Behind the producer (this message was there with no empty poll since the pop before): fetch the slot
+        // after the next one now, published or not. It has the time of one message's work to arrive. This needs
+        // no look at the producer's position, so it works from the second message of a short burst on, where
+        // the look below starts after kStreak messages and covers a long backlog. One-line slots only.
+        if (hint_ && streak_) __builtin_prefetch(line_[(rpos_ + 1) & mask_], 0, 3);
+#endif
 #if HSKR_PLACED_QUEUE_WAVE == 0
         if (hint_ && (streak_ >= kStreak || ++streak_ >= kStreak)) {
             // The producer has been ahead for a while. Ask how far (one read of its line, rarely), and fetch early

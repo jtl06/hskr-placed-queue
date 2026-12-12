@@ -270,6 +270,21 @@ apart. Measured against the same queue not placed:
   it is 49% later (981 against 660), and 78% later on Sapphire Rapids (1095 against 615). `push_batch` is ahead
   of the queue that is not placed in the medians of every burst row, but behind it on both far Sapphire Rapids
   pairs (428 against 366, 374 against 368), and it delays the first message of the burst by 25 to 40 ns. Given the same call on Ice Lake, the queue that is not placed is 7% and 3% behind the placed one (357 against 332, 490 against 477); `SPSCQueueOPT` and `rigtorp::SPSCQueue` have no batch call.
+  Since 2026-12-11 a consumer that finds a message without having waited for it (no empty poll since its last
+  pop) fetches the slot after the next one, published or not; this is part of the backlog hint, for one-line
+  messages. It is for a consumer that works on each message while more arrive: every message waiting costs it
+  one more line handoff, which a ring's prefetchers hide. On Ice Lake, eight pairs, 256 slots: the last of 16
+  messages arrives at 317 instead of 358 (362 not placed), and at 344 instead of 382 with 4096 slots; with a
+  receiver that runs 128 nops per message the last of 8 arrives at 334 instead of 417 (370 not placed) and the
+  last of 32 at 936 instead of 1320 (976 not placed). In a three-thread replay of the NASDAQ open (not in this
+  repository) the p99 from tick to order went from 30% above the queue that is not placed to 4% above, with the
+  median unchanged; the same prefetch aimed at the slot just popped did nothing. It costs: in bursts of 2 to 4
+  messages with no work between them the first message is 2 to 6 ns later and the last up to 4, and a saturated
+  stream whose consumer is much the slower side is 9.5 ns per message instead of 9.2. The round trip, the idle
+  client and the other saturated cases are within 1 ns. `-DHSKR_PLACED_QUEUE_FETCH_BEHIND=0` compiles it out,
+  and the header then preprocesses to the same tokens as before. The tables above were measured before it. Not
+  measured: any machine but Ice Lake, the row with a receiver that stamps every message. Rows in
+  `bench/results/xeon-gold-6314u-2026-12-11/fetch-behind/`.
 - **The pair.** On Ice Lake, over 90 pairs, the round trip not placed is 219-244 whichever two cores are used.
   Placed it is 178-187 for neighboring cores and 218-234 for cores 8 or more hops apart: a gain of 26% down to 4%.
 - **A consumer that walks memory of its own.** In a three-thread exchange pipeline on Ice Lake (someone else's

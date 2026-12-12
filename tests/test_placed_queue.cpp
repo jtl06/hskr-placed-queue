@@ -14,6 +14,8 @@
 //    slot); push, emplace and push_batch. Again with the flags a queue only gets when asked; in a build with
 //    HSKR_PLACED_QUEUE_WRITE_AHEAD (CMake builds that as test_placed_queue_write_ahead), also write_ahead, and
 //    through 256 slots (it reaches 8 slots ahead).
+//    CMake also builds the whole test with -DHSKR_PLACED_QUEUE_FETCH_BEHIND=0 (test_placed_queue_no_fetch_behind):
+//    the consumer's fetch of the slot after the next one compiled out.
 // 3. The calls a framework's queue adapter needs: try_push_batch (a range push that may be partial), pop_batch,
 //    consume, and drain from a thread that is neither the producer nor the consumer. With placed queues: three
 //    queues built at the same time with no lock of the caller's calibrate one after the other.
