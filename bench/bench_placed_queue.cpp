@@ -30,7 +30,7 @@
 // number of requests is then what fits in about three seconds (at least 2,500, at most 200,000).
 // --burst-size B (default 16) and --burst-work N (nops the receiver runs after each message) vary the burst rows.
 // --flags sets the placed queue's options (default: the library's; in a build with
-// -DHSKR_PLACED_QUEUE_WRITE_AHEAD=8 also `ahead`), --driver producer lets the producer's CPU
+// -DHSKR_PLACED_QUEUE_WRITE_AHEAD=8 also `ahead` and `always`), --driver producer lets the producer's CPU
 // drive its calibration, and --placed-name labels its rows, to compare such variants.
 //
 // How it measures, and why:
@@ -603,6 +603,7 @@ int main(int argc, char **argv) {
                       (f.find(",write,") != std::string::npos ? unsigned(O::demote_write) : 0u) | (f.find(",adaptive,") != std::string::npos ? unsigned(O::demote_adaptive) : 0u);
 #if HSKR_PLACED_QUEUE_WRITE_AHEAD
             if (f.find(",ahead,") != std::string::npos) e.flags |= unsigned(O::write_ahead); // only in a build with the option
+            if (f.find(",always,") != std::string::npos) e.flags |= unsigned(O::write_ahead_always);
 #endif
         }
         else if (k == "--quick") e.scale = 10;

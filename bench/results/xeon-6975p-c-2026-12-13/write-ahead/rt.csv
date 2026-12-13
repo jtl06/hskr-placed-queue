@@ -1,0 +1,13 @@
+pair,round,queue,bytes,measure,v1,v2,v3
+12:14,0,placed,56,rt,221.88,,
+12:14,0,not-placed,56,rt,272.87,,
+12:14,1,placed,56,rt,228.22,,
+12:14,1,not-placed,56,rt,275.57,,
+12:14,2,placed,56,rt,226.42,,
+12:14,2,not-placed,56,rt,275.62,,
+14:13,0,placed,56,rt,233.85,,
+14:13,0,not-placed,56,rt,273.74,,
+14:13,1,placed,56,rt,236.78,,
+14:13,1,not-placed,56,rt,273.41,,
+14:13,2,placed,56,rt,238.06,,
+14:13,2,not-placed,56,rt,273.71,,

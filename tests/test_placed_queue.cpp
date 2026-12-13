@@ -12,8 +12,8 @@
 //    once, in order, intact: a 56-byte struct (one line per slot), a type without a default constructor,
 //    std::unique_ptr (move-only), std::string (longer than its inline buffer) and a 248-byte struct (four lines per
 //    slot); push, emplace and push_batch. Again with the flags a queue only gets when asked; in a build with
-//    HSKR_PLACED_QUEUE_WRITE_AHEAD (CMake builds that as test_placed_queue_write_ahead), also write_ahead, and
-//    through 256 slots (it reaches 8 slots ahead).
+//    HSKR_PLACED_QUEUE_WRITE_AHEAD (CMake builds that as test_placed_queue_write_ahead), also write_ahead and
+//    write_ahead_always, and through 256 slots (they reach 8 slots ahead).
 //    CMake also builds the whole test with -DHSKR_PLACED_QUEUE_FETCH_BEHIND=0 (test_placed_queue_no_fetch_behind):
 //    the consumer's fetch of the slot after the next one compiled out.
 // 3. The calls a framework's queue adapter needs: try_push_batch (a range push that may be partial), pop_batch,
@@ -504,6 +504,8 @@ int main(int argc, char **argv) {
 #if HSKR_PLACED_QUEUE_WRITE_AHEAD
     streams("not placed, write ahead", a, b, n / 2, UnplacedFlags{O::hint | O::write_ahead});
     streams_256("not placed, write ahead", a, b, n / 2, UnplacedFlags{O::hint | O::write_ahead});
+    streams("not placed, write ahead always", a, b, n / 2, UnplacedFlags{O::hint | O::write_ahead_always});
+    streams_256("not placed, write ahead always", a, b, n / 2, UnplacedFlags{O::hint | O::write_ahead_always});
     streams_256("not placed, write ahead and adaptive demotes", a, b, n / 2, UnplacedFlags{O::write_ahead | O::demote_read | O::demote_write | O::demote_adaptive});
 #endif
     if (pinned) {
@@ -519,6 +521,8 @@ int main(int argc, char **argv) {
 #if HSKR_PLACED_QUEUE_WRITE_AHEAD
             streams("placed, write ahead", a, b, n / 2, Placed{a, b, nullptr, O::hint | O::write_ahead});
             streams_256("placed, write ahead", a, b, n / 2, Placed{a, b, nullptr, O::hint | O::write_ahead});
+            streams("placed, write ahead always", a, b, n / 2, Placed{a, b, nullptr, O::hint | O::write_ahead_always});
+            streams_256("placed, write ahead always", a, b, n / 2, Placed{a, b, nullptr, O::hint | O::write_ahead_always});
 #endif
             placed_extras(a, b);
             if (const char *file = std::getenv("HSKR_PQ_CACHE_FILE")) kept_page(a, b, file);

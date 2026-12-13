@@ -262,9 +262,20 @@ apart. Measured against the same queue not placed:
   because compiling it in costs every queue of the program even with the flag off: the queue that is not placed
   is 0.5 ns per message slower in a saturated stream at 4096 slots and 0.8 to 1.6 at 256. With the macro unset,
   the header preprocesses to the same tokens as before the option existed. After a stream stops, up to 16 pushes
-  still write ahead. Not measured: any machine but Ice Lake, a stream with busy neighbours, the flag together
-  with the `cldemote` flags, the flag on a queue that is not placed. Rows in
-  `bench/results/xeon-gold-6314u-2026-12-10/write-ahead/`.
+  still write ahead. Not measured: a stream with busy neighbours, the flag together with the `cldemote` flags,
+  the flag on a queue that is not placed. Rows in `bench/results/xeon-gold-6314u-2026-12-10/write-ahead/`.
+  The flag's test for "pushing continuously" is a fixed 240 counter ticks per push: 104 ns on Ice Lake, 100 on
+  Sapphire Rapids, 89 on Granite Rapids. Through ZeroMQ on a near pair the flag takes the placed queue from 46%
+  slower than not placed to 4% on Sapphire Rapids (9.6 to 16.9 million messages per second, 17.6 not placed).
+  On Granite Rapids, where a push takes 124 ns and never passes the test, it changes nothing (8.1 and 8.2
+  million, 20.1 not placed). `placed_queue_options::write_ahead_always`, in the same build, makes the request
+  after every push without the test, for a queue that is known to carry a stream. On Granite Rapids, builds that
+  asked after every push carried 16.1 to 17.3 million; the flag itself has not run there. On Ice Lake it is the
+  gated flag in a stream (13.2 million through ZeroMQ; 5.5 ns per one-line message at 4096 slots) and costs an
+  idle client's reply 4 ns at the median and 8 at p99. One result goes the other way and is not understood: on
+  Granite Rapids write-ahead made this benchmark's saturated stream of one-line messages at 4096 slots slower,
+  59 ns per message against 8.5. Rows in `bench/results/xeon-6975p-c-2026-12-13/write-ahead/` and
+  `bench/results/xeon-gold-6314u-2026-12-13/write-ahead-always/`.
 - **A burst sent one message at a time.** See the burst rows above. On Sapphire Rapids the last of 16 messages
   arrives 8 to 18% earlier on the six near pairs and 16% and 27% later on the two far ones. On Ice Lake it arrives up to 10% earlier, except with a receiver that stamps every message, where
   it is 49% later (981 against 660), and 78% later on Sapphire Rapids (1095 against 615). `push_batch` is ahead

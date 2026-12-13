@@ -156,6 +156,13 @@ struct placed_queue_options {
         // `flags` replaces the defaults: a placed queue of one-line messages that should keep its hint gets
         // `hint | write_ahead`.
         write_ahead = 16,
+        // The same request after every push, without the stream test: for a queue that is known to carry a stream.
+        // The test above is a fixed number of counter ticks per push, and a stream whose pushes take longer never
+        // passes it: on Granite Rapids (counter 2.7 GHz, so 89 ns; a push through ZeroMQ takes 124) write_ahead
+        // changed nothing, and builds that asked after every push took the same stream from 60% slower than not
+        // placed to 14 to 20%. It costs traffic that is not a stream: on Ice Lake an idle client's reply 4 ns at
+        // the median and 8 at p99. With both flags set this one decides.
+        write_ahead_always = 32,
 #endif
         // Placed, one line per message: hint. Placed, larger messages: none. Not placed: none. The demote flags
         // are off unless asked for: on Sapphire Rapids they were a trade, not a gain (round trip 3 to 4% faster,
@@ -234,7 +241,7 @@ inline void demote_line(void *p) noexcept {
 }
 
 #if HSKR_PLACED_QUEUE_WRITE_AHEAD
-enum : unsigned { kHint = 1, kDemoteRead = 2, kDemoteWrite = 4, kDemoteAdaptive = 8, kWriteAhead = 16 };
+enum : unsigned { kHint = 1, kDemoteRead = 2, kDemoteWrite = 4, kDemoteAdaptive = 8, kWriteAhead = 16, kWriteAheadAlways = 32 };
 #else
 enum : unsigned { kHint = 1, kDemoteRead = 2, kDemoteWrite = 4, kDemoteAdaptive = 8 };
 #endif
@@ -271,7 +278,7 @@ template <class T> class line_core {
           adaptive_(opts & kDemoteAdaptive), track_((opts & kHint) || ((opts & kDemoteAdaptive) && (opts & kDemoteRead)))
 #if HSKR_PLACED_QUEUE_WRITE_AHEAD
           ,
-          ahead_(opts & kWriteAhead)
+          ahead_(opts & kWriteAhead), always_(opts & kWriteAheadAlways)
 #endif
     {
         for (size_t i = 0; i < n; ++i) (new (table[i]) Slot)->word.store(0, std::memory_order_relaxed);
@@ -451,7 +458,7 @@ template <class T> class line_core {
         if (HSKR_PLACED_QUEUE_PFW && wpos_ + HSKR_PLACED_QUEUE_PFW - rcache_ <= mask_) prefetch_own(line_[(wpos_ + HSKR_PLACED_QUEUE_PFW - 1) & mask_]);
 #if HSKR_PLACED_QUEUE_WRITE_AHEAD
         // write_ahead: in a continuous stream, ownership of a slot ahead that the consumer is known to be done with.
-        if (ahead_ && stream_ && wpos_ + kWriteAheadBy - rcache_ <= mask_) prefetch_own(line_[(wpos_ + kWriteAheadBy - 1) & mask_]);
+        if ((always_ || (ahead_ && stream_)) && wpos_ + kWriteAheadBy - rcache_ <= mask_) prefetch_own(line_[(wpos_ + kWriteAheadBy - 1) & mask_]);
 #endif
         // The hint: how many messages are published. Never used to read a slot, only to decide what to prefetch.
         // The line stays the producer's own until the consumer looks.
@@ -477,7 +484,7 @@ template <class T> class line_core {
     const uint64_t mask_;
     const bool hint_, demote_r_, demote_w_, adaptive_, track_;
 #if HSKR_PLACED_QUEUE_WRITE_AHEAD
-    const bool ahead_; // write_ahead
+    const bool ahead_, always_; // write_ahead, write_ahead_always
 #endif
     alignas(128) uint64_t wpos_ = 0; // producer only
     uint64_t rcache_ = 0;
@@ -514,7 +521,7 @@ template <class T> class any_core {
           adaptive_(opts & kDemoteAdaptive)
 #if HSKR_PLACED_QUEUE_WRITE_AHEAD
           ,
-          ahead_(opts & kWriteAhead)
+          ahead_(opts & kWriteAhead), always_(opts & kWriteAheadAlways)
 #endif
     {
         for (size_t i = 0; i < n; ++i) (new (static_cast<uint8_t *>(table[i]) + seq_offset) std::atomic<uint64_t>)->store(0, std::memory_order_relaxed);
@@ -543,7 +550,7 @@ template <class T> class any_core {
             for (size_t off = 0; off < slot_bytes; off += 64) prefetch_own(ahead + off);
         }
 #if HSKR_PLACED_QUEUE_WRITE_AHEAD
-        if (ahead_ && stream_ && wpos_ + kWriteAheadBy - rcache_ <= mask_) { // write_ahead (as line_core): every line of the slot
+        if ((always_ || (ahead_ && stream_)) && wpos_ + kWriteAheadBy - rcache_ <= mask_) { // write_ahead (as line_core): every line of the slot
             uint8_t *const ahead = slot_[(wpos_ + kWriteAheadBy - 1) & mask_];
             for (size_t off = 0; off < slot_bytes; off += 64) prefetch_own(ahead + off);
         }
@@ -609,7 +616,7 @@ template <class T> class any_core {
     const uint64_t mask_;
     const bool demote_r_, demote_w_, adaptive_;
 #if HSKR_PLACED_QUEUE_WRITE_AHEAD
-    const bool ahead_; // write_ahead
+    const bool ahead_, always_; // write_ahead, write_ahead_always
 #endif
     alignas(128) uint64_t wpos_ = 0; // producer only
     uint64_t rcache_ = 0;
