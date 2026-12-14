@@ -41,6 +41,9 @@
 //   otherwise moves no payload at all.
 // - The receiver is pinned and polling before a paced sender starts, and the first 4096 messages are not recorded:
 //   otherwise the start-up backlog is recorded as latency.
+// - The nops a thread runs per message (the sat rows, --burst-work) are one shared loop, not a copy inlined into
+//   each queue type's code: in a build of this file with more code in it, the copy in one queue type's receiver ran
+//   at half the speed of another's, which showed as a difference between queues.
 // - A receive timestamp has an lfence before it, so it cannot be read ahead of the message it times. By default
 //   a burst's receiver takes one only for the first and the last message. --stamp-all takes one, and stores it, for
 //   every message: no two slot fetches then overlap, which costs a queue with scattered slots the most.
@@ -83,8 +86,15 @@ inline uint64_t stamp() noexcept { // a reading that waits for the instructions 
 #endif
     return ticks_now();
 }
-inline void work(unsigned n) noexcept {
+// The work a thread does per message: n nops. One copy of the loop for every queue type, out of line. Inlined
+// into each receiver, the same compiled loop can run at half speed in one queue type's receiver and at full speed
+// in another's (seen on Ice Lake with GCC 15 in a build of this file with two measures added: 360 ns between two
+// queues' rows that are level). No call when n is 0.
+__attribute__((noinline, aligned(64))) void work_loop(unsigned n) noexcept {
     for (unsigned i = 0; i < n; ++i) __asm__ volatile("nop");
+}
+inline void work(unsigned n) noexcept {
+    if (n) work_loop(n);
 }
 double ticks_per_ns() {
     const auto t0 = std::chrono::steady_clock::now();
