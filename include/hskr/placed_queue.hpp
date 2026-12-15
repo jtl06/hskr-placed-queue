@@ -735,9 +735,10 @@ struct kept_record {
     uint64_t magic;
     uint32_t version, a, b, n, slot_bytes, block_bytes, head_bytes, reserved;
     uint64_t sum; // over the fields after magic and the n picks (magic is written last, as the "complete" mark)
-    uint16_t pick[1]; // n block indices (offset / 128) follow
+    uint16_t pick[1]; // n block positions (offset / 64) follow
 };
 constexpr uint64_t kMagic = 0x68736b722d707131ull; // "hskr-pq1"
+constexpr uint32_t kRecordVersion = 2;             // 2: picks count 64-byte lines (1 counted 128-byte blocks)
 inline uint64_t record_sum(const kept_record *r) noexcept {
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](const void *p, size_t len) {
@@ -776,7 +777,13 @@ inline storage layout(int a, int b, size_t n, size_t slot_bytes, const placed_qu
     const char *why = o.place ? "not placed: placement needs Linux" : "not placed: placement is switched off";
 #if defined(__linux__)
     const size_t per = o.pair_slots && slot_bytes == 64 && n >= 2 ? 2 : 1; // slots per block
-    const size_t block = (slot_bytes * per + 127) / 128 * 128, lines = slot_bytes * per / 64, need = n / per;
+    // A one-line slot can be any line of the page. (Until 2026-12-14 it was the first line of a 128-byte block, to
+    // keep two slots out of one adjacent-line prefetcher pair. Measured on a Xeon Gold 6314U, that bought nothing
+    // at 256 slots, with the prefetcher on or off, and cost larger queues half of their fast lines: round trip
+    // 200 against 190 ns at 4096 slots, 213 against 200 at 8192. Graviton4, Graviton5, Sapphire Rapids and
+    // Granite Rapids agree: no change at 256 slots, 7 to 9 ns less at 4096.) Slots of two or more lines, and the
+    // pairs of pair_slots, are whole 128-byte blocks as before.
+    const size_t block = slot_bytes == 64 && per == 1 ? 64 : (slot_bytes * per + 127) / 128 * 128, lines = slot_bytes * per / 64, need = n / per;
     while (o.place) { // one pass; `break` leaves for the heap layout
         if (a < 0 || b < 0 || a == b) {
             why = "not placed: needs two different CPUs";
@@ -830,16 +837,16 @@ inline storage layout(int a, int b, size_t n, size_t slot_bytes, const placed_qu
         *table = reinterpret_cast<void **>(s.base);
         kept_record *rec = kept ? reinterpret_cast<kept_record *>(s.base + limit) : nullptr;
         // A kept page that was calibrated for the same queue: use its record.
-        if (kept && !o.recalibrate && o.calibration_pick == 0 && rec->magic == kMagic && rec->version == 1 && rec->a == uint32_t(a) && rec->b == uint32_t(b) && rec->n == n &&
+        if (kept && !o.recalibrate && o.calibration_pick == 0 && rec->magic == kMagic && rec->version == kRecordVersion && rec->a == uint32_t(a) && rec->b == uint32_t(b) && rec->n == n &&
             rec->slot_bytes == slot_bytes && rec->block_bytes == block && rec->head_bytes == head && rec->reserved == per && rec->sum == record_sum(rec)) {
             bool ok = true;
             for (size_t i = 0; i < need && ok; ++i) {
-                const size_t off = size_t(rec->pick[i]) * 128;
+                const size_t off = size_t(rec->pick[i]) * 64;
                 ok = off >= head && off + block <= limit && (off - head) % block == 0;
             }
             if (ok) {
                 for (size_t i = 0; i < need; ++i)
-                    for (size_t j = 0; j < per; ++j) (*table)[i * per + j] = s.base + size_t(rec->pick[i]) * 128 + j * slot_bytes;
+                    for (size_t j = 0; j < per; ++j) (*table)[i * per + j] = s.base + size_t(rec->pick[i]) * 64 + j * slot_bytes;
                 s.placed = true, s.status = "placed: blocks from the kept page, not calibrated again";
                 return s;
             }
@@ -938,9 +945,9 @@ inline storage layout(int a, int b, size_t n, size_t slot_bytes, const placed_qu
         for (size_t i = 0; i < need; ++i)
             for (size_t j = 0; j < per; ++j) (*table)[i * per + j] = s.base + head + idx[i] * block + j * slot_bytes;
         if (kept && o.calibration_pick == 0) {
-            rec->version = 1, rec->a = uint32_t(a), rec->b = uint32_t(b), rec->n = uint32_t(n), rec->slot_bytes = uint32_t(slot_bytes);
+            rec->version = kRecordVersion, rec->a = uint32_t(a), rec->b = uint32_t(b), rec->n = uint32_t(n), rec->slot_bytes = uint32_t(slot_bytes);
             rec->block_bytes = uint32_t(block), rec->head_bytes = uint32_t(head), rec->reserved = uint32_t(per);
-            for (size_t i = 0; i < need; ++i) rec->pick[i] = uint16_t((head + idx[i] * block) / 128);
+            for (size_t i = 0; i < need; ++i) rec->pick[i] = uint16_t((head + idx[i] * block) / 64);
             rec->sum = record_sum(rec);
             rec->magic = kMagic;
         }
