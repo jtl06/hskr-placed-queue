@@ -3,7 +3,7 @@
 A demo, not a library: `hskr::placed_queue<T>` is a single-producer single-consumer queue that shows what cache
 line placement is worth. It moves one cache line per message, and it picks the cache lines its slots live on by
 measuring which ones hand off fastest between the two CPUs that will use it. The measurements are written up in
-[Optimizing Queue Cache Line Placement](https://jacen.li/writings/heatseeker-spsc-queue/); this
+[Optimizing a Queue with Cache Line Placement](https://jacen.li/writings/queue-cache-line-placement/); this
 repository is the code and the raw results behind them, so that you can run the comparison yourself.
 
 - **What it shows.** Between two neighboring cores, a request/response round trip is about 20% faster on Ice
