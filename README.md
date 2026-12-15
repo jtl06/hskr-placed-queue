@@ -25,8 +25,8 @@ one 64-byte line. This part is prior art: FastForward (2008), MengRao's `SPSCQue
 
 **Placement.** On Intel server CPUs with a mesh, a line handed between two cores travels through the L3 slice it is
 homed on, so for a given pair of cores some lines are faster than others. Which ones depends on an undocumented
-hash of the physical address, but it can be measured. The constructor maps one 2 MiB hugepage, times every block
-of it between the two CPUs and builds the queue on the fastest. This is the part that is new, and it is where the
+hash of the physical address, but it can be measured. The constructor maps one 2 MiB hugepage, times every cache
+line of it between the two CPUs and builds the queue on the fastest. This is the part that is new, and it is where the
 gain over `SPSCQueueOPT` comes from.
 
 ## Use
@@ -68,7 +68,8 @@ uses contiguous slots on the heap and still works.
 - Placement needs Linux and explicit 2 MiB hugepages (`sysctl vm.nr_hugepages=64`): one page per queue.
 - Calibrate while both CPUs are otherwise idle and at the clocks they will run at.
 - Where the uncore frequency scales (Sapphire Rapids as AWS boots it), pin it at its maximum: see "Measured".
-- Capacity is rounded up to a power of two; up to 8192 slots of one line fit a page.
+- Capacity is rounded up to a power of two; up to 16384 slots of one line fit a page (8192 when the page is kept
+  in a file).
 - `T` is nothrow destructible with alignment at most 64. A trivially copyable `T` of at most 56 bytes takes one
   line per slot; anything else is constructed in a slot of whole lines and may be move-only.
 
@@ -207,19 +208,23 @@ were the same pinned or not.
 
 ### Capacity
 
-Ice Lake, the same eight pairs, round trip, three rounds (2026-12-09, `--slots N`; rows in
-`bench/results/xeon-gold-6314u-2026-12-09/`, one file per capacity):
+Ice Lake, the same eight pairs, round trip, three rounds twice (2026-12-14, `--slots N`; rows in
+`bench/results/xeon-gold-6314u-2026-12-14/any-line/`, the `after` files):
 
-| slots | 64 | 256 | 1024 | 4096 | 8192 |
+| slots | 256 | 1024 | 4096 | 8192 | 16384 |
 |---|---|---|---|---|---|
-| placed | 182 | 181 | 186 | 199 | 213 |
-| not placed | 228 | 228 | 228 | 228 | 228 |
-| change, median over pairs | -19% | -20% | -18% | -14% | -7% |
+| placed | 181 | 181 | 190 | 200 | 215 |
+| not placed | 227 | 228 | 228 | 228 | 228 |
+| change, median over pairs | -20% | -20% | -16% | -13% | -6% |
 
-The gain holds to about a thousand slots and then falls; 8192 is the most one page places. A
-2 MiB page has about 16,000 candidate blocks and each of this chip's 32 homes owns about 500 of them, so a
-queue of up to about a thousand slots sits on the best two or three homes and a larger one has to take slower
-blocks. The queue uses one page; spreading a large queue over several pages is not implemented. Not measured
+The gain holds to about a thousand slots and then falls; 16384 is the most one page places. A
+2 MiB page has about 32,000 cache lines and each of this chip's 32 homes owns about 1,000 of them, so a
+queue of up to about a thousand slots sits on the best home and a larger one has to take slower
+lines. Until 2026-12-14 a one-line slot had to be the first line of a 128-byte block, which left half as many
+lines to choose from: 186, 199 and 213 ns at 1024, 4096 and 8192 slots, and 8192 the most a page placed (rows in
+`bench/results/xeon-gold-6314u-2026-12-09/`; 64 slots took 182 ns). At 256 slots the change makes no difference,
+here or on Sapphire Rapids, Granite Rapids, Graviton4 and Graviton5, and the other tables in this file were
+measured before it. The queue uses one page; spreading a large queue over several pages is not implemented. Not measured
 on Sapphire Rapids.
 
 ### Notes
@@ -259,11 +264,15 @@ apart. Measured against the same queue not placed:
   256 (8.2 without); ZeroMQ's `inproc_thr` carries 13.2 million messages per second (11.0 without, 15.7 not
   placed); round trips are within 1 ns. With the consumer much the slower side it costs (10.4 against 9.1), and
   it does nothing for the benchmark's saturated stream of 64-byte messages (15.0 either way). It is compiled out
-  because compiling it in costs every queue of the program even with the flag off: the queue that is not placed
-  is 0.5 ns per message slower in a saturated stream at 4096 slots and 0.8 to 1.6 at 256. With the macro unset,
-  the header preprocesses to the same tokens as before the option existed. After a stream stops, up to 16 pushes
-  still write ahead. Not measured: a stream with busy neighbours, the flag together with the `cldemote` flags,
-  the flag on a queue that is not placed. Rows in `bench/results/xeon-gold-6314u-2026-12-10/write-ahead/`.
+  so that a program that does not ask for it runs the code it ran before: with the macro unset, the header
+  preprocesses to the same tokens as before the option existed. What compiling it in costs a queue with the flag
+  off is not settled. On 2026-12-10 the queue that is not placed was 0.5 ns per message slower in a saturated
+  stream at 4096 slots and 0.8 to 1.6 at 256. Measured again on 2026-12-13 with the current header it is between
+  1.2 ns faster and 3.7 slower, depending on the row and on the build of the benchmark, and flat out between 0.7
+  faster and 0.5 slower (rows in `bench/results/xeon-gold-6314u-2026-12-13/compiled-in/`). After a stream
+  stops, up to 16 pushes still write ahead. Not measured: a stream with busy neighbours, the flag together with
+  the `cldemote` flags, the flag on a queue that is not placed. Rows in
+  `bench/results/xeon-gold-6314u-2026-12-10/write-ahead/`.
   The flag's test for "pushing continuously" is a fixed 240 counter ticks per push: 104 ns on Ice Lake, 100 on
   Sapphire Rapids, 89 on Granite Rapids. Through ZeroMQ on a near pair the flag takes the placed queue from 46%
   slower than not placed to 4% on Sapphire Rapids (9.6 to 16.9 million messages per second, 17.6 not placed).
@@ -335,7 +344,7 @@ leak the hugepage or end the process). Still open:
 - Messages of more than one line have no backlog hint and no chunked `push_batch`.
 - A slot is at least one cache line, so a queue of pointers moves one line per pointer where a ring packs eight.
   Under a deep backlog of small messages a ring is denser.
-- A placed queue holds at most 8192 one-line slots (one 2 MiB page); a larger capacity is not placed. Apart
+- A placed queue holds at most 16384 one-line slots (one 2 MiB page); a larger capacity is not placed. Apart
   from the capacity table, every latency figure here is for 256 slots, and capacity was measured on Ice Lake only.
 - Calibrations in different processes are not kept apart: build the queues of one machine one process at a time.
 - The tables here are from Ice Lake-SP and Sapphire Rapids. On Granite Rapids, Graviton4 and Graviton5 only the
