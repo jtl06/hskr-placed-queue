@@ -348,8 +348,10 @@ leak the hugepage or end the process). Still open:
   from the capacity table, every latency figure here is for 256 slots, and capacity was measured on Ice Lake only.
 - Calibrations in different processes are not kept apart: build the queues of one machine one process at a time.
 - The tables here are from Ice Lake-SP and Sapphire Rapids. On Granite Rapids, Graviton4 and Graviton5 only the
-  round trip has been measured (10%, 23% and 32% lower placed, 16 pairs each; the header's opening comment still
-  says placement is x86-64 only). Nothing has been measured on AMD with this queue, on a loaded machine, or
+  round trip and the one-way latency have been measured; those numbers are in the
+  [article](https://jacen.li/writings/queue-cache-line-placement/) (the header's opening comment still
+  says placement is x86-64 only). A three-thread pipeline on real NASDAQ messages, on the three Xeons, is in
+  [bench/tick_to_trade](bench/tick_to_trade/). Nothing has been measured on AMD with this queue, on a loaded machine, or
   between the two hyperthreads of one core. `cldemote` on and off has only
   been compared on Sapphire Rapids, on two pairs.
 

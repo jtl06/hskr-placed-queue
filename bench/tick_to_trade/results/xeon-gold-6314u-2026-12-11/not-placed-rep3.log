@@ -1,0 +1,4 @@
+# itch not-placed 17-20-16 real1: events [not placed: placement is switched off] orders [not placed: placement is switched off]
+# check round 0: ok (orders 35281/35281, sums same, events that do not add up 0); 1.62 s, 369586 events per second
+# check round 1: ok (orders 35281/35281, sums same, events that do not add up 0); 1.62 s, 369586 events per second
+# check round 2: ok (orders 35281/35281, sums same, events that do not add up 0); 1.62 s, 369586 events per second

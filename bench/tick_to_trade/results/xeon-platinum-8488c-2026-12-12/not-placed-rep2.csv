@@ -1,0 +1,13 @@
+engine,queue,cores,mode,round,measure,n,p50,p90,p99,p999,mean
+itch,not-placed,3-2-9,real1,0,tick_to_trade,27603,496,687,1765,3646,543.3
+itch,not-placed,3-2-9,real1,0,push_to_trade,27603,463,638,1472,2940,502.4
+itch,not-placed,3-2-9,real1,0,feed_late,500000,35,681,1634,2534,210.4
+itch,not-placed,3-2-9,real1,0,events_per_second,600000,,,,,369586
+itch,not-placed,3-2-9,real1,1,tick_to_trade,27603,498,689,1329,3217,538.0
+itch,not-placed,3-2-9,real1,1,push_to_trade,27603,466,642,1059,2483,496.9
+itch,not-placed,3-2-9,real1,1,feed_late,500000,35,682,1632,2513,202.6
+itch,not-placed,3-2-9,real1,1,events_per_second,600000,,,,,369586
+itch,not-placed,3-2-9,real1,2,tick_to_trade,27603,495,682,1298,3173,538.3
+itch,not-placed,3-2-9,real1,2,push_to_trade,27603,462,632,1047,2412,497.5
+itch,not-placed,3-2-9,real1,2,feed_late,500000,35,677,1626,2485,201.8
+itch,not-placed,3-2-9,real1,2,events_per_second,600000,,,,,369586
